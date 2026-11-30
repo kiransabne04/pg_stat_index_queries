@@ -180,14 +180,13 @@ Run as a non-root user. See [docs/TESTING.md](docs/TESTING.md).
 - [pg_qualstats](https://github.com/powa-team/pg_qualstats): predicates used, not the index the planner chose
 - [pg_stat_plans](https://github.com/pganalyze/pg_stat_plans): plans per query; the SQL edition reads it
 - [HypoPG](https://github.com/HypoPG/hypopg): hypothetical and hidden indexes; used by `index_drop_impact()`
-- [Finding unused PostgreSQL indexes](https://walstack.io/insights/postgresql-find-unused-indexes) (walstack.io, by the maintainer): a guide that uses this idea
 - [pg_ash](https://github.com/NikolayS/pg_ash), [pgsentinel](https://github.com/pgsentinel/pgsentinel): active session history (what sessions were waiting on); a different, complementary question
 
 ## Contributing, security, support
 
 - Bugs and questions: [GitHub issues](https://github.com/kiransabne04/pg_stat_index_queries/issues). Pull requests: see [CONTRIBUTING.md](CONTRIBUTING.md).
 - Vulnerabilities: report privately, see [SECURITY.md](SECURITY.md).
-- Built and maintained by Kiran Sabne, an independent PostgreSQL performance consultant at [walstack.io](https://walstack.io). Need help with slow queries or index cleanup? See [PostgreSQL and AWS RDS/Aurora performance and index reviews](https://walstack.io/postgresql-performance-investigation), or start with the [free read-only PostgreSQL snapshot](https://walstack.io/snapshot).
+- Built and maintained by Kiran Sabne.
 
 ## License
 

@@ -4,6 +4,10 @@
 - **Native `pg_stat_index_queries`** (e.g. 0.10.2) is the version of the C library. Its `default_version` in `pg_stat_index_queries.control` is the version of its SQL objects, and only changes when they do: 0.10, 0.10.1 and 0.10.2 all install as `0.10` (`SELECT extversion FROM pg_extension` shows `0.10`). Moving between them is a rebuild and restart; `ALTER EXTENSION ... UPDATE` has nothing to do.
 - **SQL edition `pg_index_deps`** (e.g. 0.10) is its `default_version`; every change to it has an upgrade script. `META.json` writes it as semver (0.10.0).
 
+## Unreleased
+
+- Link the maintainer's PostgreSQL consulting practice from the README and clarify where to report extension issues in the user guide.
+
 ## 0.10.3 (2026-11-29): native 0.10.2, SQL edition pg_index_deps 0.10
 - **Out of memory while recording no longer fails the user's query** (the allocations that grow with the workload). The per-statement index list and the eviction sort array now use `palloc_extended(MCXT_ALLOC_NO_OOM)`. If the index list can't grow, the statement is not recorded and the `sampled` flag is set, so `pg_index_usage` says "unknown" instead of "no recorded use"; if eviction can't sort, nothing is evicted and the counts stay pending for the next flush. Small fixed-size allocations in the backend-local hash tables can still raise "out of memory", as in pg_stat_statements: see ARCHITECTURE. Not covered by a test (no fault injection).
 - **No unnecessary eviction when two backends insert the same key.** A flush released the shared lock, took the exclusive one and evicted when full before checking whether another backend had inserted the key in between; it now looks the key up first and evicts only for a new key. Not covered by a test (the race can't be forced from SQL); existing eviction tests pass.

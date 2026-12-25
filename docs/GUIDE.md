@@ -2,6 +2,8 @@
 
 What this repository gives you, how to use it for the questions it answers, and where its answers stop being reliable. For install steps see [INSTALL.md](INSTALL.md); for internals see [ARCHITECTURE.md](ARCHITECTURE.md).
 
+See [Contributing, security, support](../README.md#contributing-security-support) for where to report extension issues.
+
 ## The problem it solves
 
 PostgreSQL tells you how many times an index was scanned (`idx_scan`) and, since PG 16, when it was last used (`last_idx_scan`). It never tells you **which queries** used it. The usual tools don't either:

@@ -186,7 +186,7 @@ Run as a non-root user. See [docs/TESTING.md](docs/TESTING.md).
 
 - Bugs and questions: [GitHub issues](https://github.com/kiransabne04/pg_stat_index_queries/issues). Pull requests: see [CONTRIBUTING.md](CONTRIBUTING.md).
 - Vulnerabilities: report privately, see [SECURITY.md](SECURITY.md).
-- Built and maintained by Kiran Sabne.
+- Built and maintained by Kiran Sabne of [WalStack PostgreSQL Consulting](https://walstack.io/).
 
 ## License
 

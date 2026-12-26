@@ -160,8 +160,9 @@ One distribution version covers both editions. `pg_extension.extversion` shows t
 
 | Distribution release | Native edition | SQL edition |
 |---|---|---|
-| 0.10.3 | Library 0.10.2, SQL objects 0.10 | 0.10 |
-| 0.11.0 (unreleased) | Library and SQL objects 0.11 | 0.11 |
+| 0.10.2 | Library 0.10.1, SQL objects 0.10 | 0.9 |
+| 0.10.3 (`main` only, never tagged) | Library 0.10.2, SQL objects 0.10 | 0.10 |
+| 0.11.0 | Library and SQL objects 0.11 | 0.11 |
 
 Changes are in the [changelog](CHANGELOG.md).
 

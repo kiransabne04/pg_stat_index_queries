@@ -343,7 +343,8 @@ Details and raw results: [BENCHMARK.md](BENCHMARK.md).
 | Aurora PostgreSQL 17.11 writer (29 Oct 2026, SQL edition 0.9) | Index lab 123 PASS, 0 FAIL, 4 KNOWN; plan source `aurora_stat_plans` |
 | Aurora PostgreSQL 17.9 (24 Oct 2026, SQL edition 0.4) | Index lab 115 PASS, 0 FAIL; reader instance tested |
 | RDS for PostgreSQL 17.11 (29 Oct 2026, SQL edition 0.9) | Index lab 41 PASS, 0 FAIL, 2 KNOWN |
-| pg_tle upgrade path (30 Oct 2026, pg_tle 1.5.2, PG 17 Docker) | 0.7 and 0.8 pg_tle installs update to 0.9; schema matches a fresh install. The pg_tle path to 0.10 is not checked yet |
+| pg_tle upgrade path (30 Oct 2026, pg_tle 1.5.2, PG 17 Docker) | 0.7 and 0.8 pg_tle installs update to 0.9; schema matches a fresh install |
+| Upgrades to 0.11 (26 Dec 2026, Docker) | From v0.10.2 on PG 15–18 and from 0.10.3 on PG 15–19: native counters kept. SQL edition on PG 16 and later: packaged, pg_tle and plain installs |
 
 Details: [TESTING.md](TESTING.md).
 

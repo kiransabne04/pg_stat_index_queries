@@ -6,9 +6,10 @@
 # Phases run reads (dynamic SQL in PL/pgSQL: many query IDs, eviction with
 # max = 200), FK cascades, cursors, sampling / flush_interval / EXPLAIN /
 # parallel queries and the views, while a noise loop resets, runs ALTER
-# COLUMN TYPE (index rebuilds) and REINDEX
-# (CONCURRENTLY), drops and recreates indexes, reloads save_interval, and
-# cancels and terminates backends. Between phases: kill -9 (crash restart),
+# COLUMN TYPE (index rebuilds) and REINDEX (CONCURRENTLY), drops and
+# recreates indexes, reloads save_interval, and cancels and terminates
+# backends. Two more sessions rebuild indexes in transactions that commit,
+# roll back or roll back to a savepoint. Between phases: kill -9 (crash restart),
 # kill -9 of the saver, a corrupt snapshot, fast restarts under load, and a
 # final check that counters survive a crash. Findings: TRAP (assertion),
 # PANIC, stuck spinlock, sanitizer reports, a process killed by a signal
@@ -159,15 +160,38 @@ noise() {
   done
 }
 
+# Index rebuilds in transactions, from two sessions at once: committed, rolled
+# back, rolled back to a savepoint, and two rebuilds in one transaction with
+# the second one undone. History moves at commit only (0.11). Each success is
+# logged, so the report can show that every kind ran.
+alters() {
+  local end=$((SECONDS + DUR)) i col t kind sql
+  while [ $SECONDS -lt $end ]; do
+    i=$((RANDOM % 40 + 1))
+    col=$([ $((RANDOM % 2)) = 0 ] && echo a || echo b)
+    t="ALTER TABLE t${i} ALTER COLUMN ${col} TYPE"
+    case $((RANDOM % 4)) in
+      0) kind=commit; sql="BEGIN; $t bigint; $t int; COMMIT;" ;;
+      1) kind=rollback; sql="BEGIN; $t numeric; SELECT count(*) FROM t${i} WHERE ${col} = 1; ROLLBACK;" ;;
+      2) kind=savepoint; sql="BEGIN; SAVEPOINT s; $t numeric; SELECT count(*) FROM t${i} WHERE ${col} = 1; ROLLBACK TO s; SELECT count(*) FROM t${i} WHERE ${col} = 2; COMMIT;" ;;
+      3) kind=mixed; sql="BEGIN; $t bigint; SAVEPOINT s; $t numeric; ROLLBACK TO s; COMMIT;" ;;
+    esac
+    psql -qX -v ON_ERROR_STOP=1 -c "$sql" >/dev/null 2>&1 && echo "$kind" >> $D/alters
+    sleep 0.1
+  done
+}
+
 phase() {
   echo "phase: $1 at $(date -u +%T)"
   noise & NP=$!
+  alters & A1=$!
+  alters & A2=$!
   run $DUR 16 $D/read.sql & P1=$!
   run $DUR 6 $D/write.sql & P2=$!
   run $DUR 4 $D/cursor.sql & P3=$!
   run $DUR 4 $D/misc.sql & P4=$!
   run $DUR 2 $D/views.sql & P5=$!
-  wait $P1 $P2 $P3 $P4 $P5 $NP
+  wait $P1 $P2 $P3 $P4 $P5 $NP $A1 $A2
 }
 
 alive() { for _ in $(seq 1 60); do psql -qXAtc "SELECT 1" >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
@@ -206,6 +230,10 @@ psql -qXAtc "SELECT 'entries=' || entries || ' dealloc=' || dealloc FROM pg_stat
 psql -qXAtc "SELECT 'used indexes=' || count(*) FILTER (WHERE queries > 0) || ' of ' || count(*) FROM pg_index_usage"
 # Evidence that the ALTER COLUMN TYPE noise ran (its output is discarded).
 psql -qXAtc "SELECT 'bigint columns after ALTER noise=' || count(*) FROM pg_attribute WHERE attname IN ('a', 'b') AND atttypid = 'bigint'::regtype AND attrelid::regclass::text ~ '^t[0-9]+$'"
+echo "transactional rebuilds that succeeded: $(sort $D/alters 2>/dev/null | uniq -c | xargs)"
+for kind in commit rollback savepoint mixed; do
+  grep -qx $kind $D/alters 2>/dev/null || { echo "FINDING: no $kind rebuild succeeded"; touch $D/finding; }
+done
 echo "crash after a save: counters must survive"
 sleep 3
 before=$(psql -qXAtc "SELECT entries FROM pg_stat_index_queries_info")

@@ -4,7 +4,7 @@
 
 Use GitHub's private reporting: the **Security** tab of this repository, then **Report a vulnerability**. Don't open a public issue. You'll get a reply within 5 business days.
 
-The supported distribution release is 0.10.3, with native library 0.10.2 and SQL edition 0.10.
+The supported distribution release is 0.11.0, with native library 0.11 and SQL edition 0.11.
 
 ## What the code does and doesn't do
 

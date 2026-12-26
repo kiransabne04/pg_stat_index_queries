@@ -143,8 +143,8 @@ SELECT pg_stat_index_queries_sampled() AS sampled;
 SELECT indexname, left(verdict, 46) AS verdict FROM pg_index_usage WHERE tablename = 'sm' ORDER BY indexname;
  indexname |                    verdict                     
 -----------+------------------------------------------------
- sm_a_idx  | unknown: sample_rate < 1 skipped statements si
- sm_pkey   | unknown: sample_rate < 1 skipped statements si
+ sm_a_idx  | unknown: some statements or index history were
+ sm_pkey   | unknown: some statements or index history were
 (2 rows)
 
 RESET pg_stat_index_queries.sample_rate;

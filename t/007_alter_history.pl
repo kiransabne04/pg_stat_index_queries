@@ -124,6 +124,13 @@ sql(q{
 sql(q{COMMIT PREPARED 'committed'});
 is(history(), '0', 'COMMIT PREPARED does not move the history');
 is(sql('SELECT pg_stat_index_queries_sampled()'), 't', 'tracking stays flagged after COMMIT PREPARED');
+my $verdict = q{SELECT verdict FROM pg_index_usage WHERE indexname = 'alter_history_a'};
+like(sql($verdict), qr/^unknown: some statements or index history were not recorded since /,
+	'the verdict is true when the cause is two-phase commit');
+unlike(sql($verdict), qr/sampl/, 'the verdict does not blame sampling');
+sql(q{SET enable_seqscan = off; SELECT id FROM alter_history WHERE a = 5;});
+is(sql($verdict), 'used by 1 query (counts may be incomplete or estimated)',
+	'nor does the note on the counts of a used index');
 sql('SELECT pg_stat_index_queries_reset()');
 is(sql('SELECT pg_stat_index_queries_sampled()'), 'f', 'a reset clears the flag');
 

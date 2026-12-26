@@ -1,7 +1,7 @@
--- pg_index_deps 0.10, plain install (generated, do not edit)
+-- pg_index_deps 0.11, plain install (generated, do not edit)
 CREATE SCHEMA IF NOT EXISTS index_deps;
 SET search_path = index_deps, public;
-/* pg_index_deps--0.10.sql
+/* pg_index_deps--0.11.sql
  *
  * SQL edition of pg_stat_index_queries. No C code, so it installs on managed
  * Postgres (Amazon Aurora, RDS) as well as self-hosted servers.
@@ -366,43 +366,6 @@ SELECT schemaname,
   FROM candidates
  GROUP BY schemaname, tablename, index_name, indexrelid, queryid;
 
--- User indexes that no captured plan references. Only as good as the plan
--- source: queries without a captured plan, or evicted from
--- pg_stat_statements, are invisible. Excludes PK, unique and constraint indexes.
--- Also leaves out indexes on a table whose captured plans name an index
--- that no longer exists (renamed or dropped): it may be one of these.
--- With no plan source (plan_source = none, e.g. RDS) it returns no rows:
--- nothing is known about any index, so nothing is reported as unused.
--- Partitioned tables: one row per partitioned (parent) index, which counts
--- as referenced when any index in its partition tree is; index_bytes is the
--- whole tree. Attached partition indexes aren't listed on their own.
-CREATE VIEW index_deps.index_no_dependents AS
-SELECT n.nspname AS schemaname,
-       t.relname AS tablename,
-       i.relname AS indexname,
-       x.indexrelid,
-       coalesce((SELECT sum(pg_relation_size(p.relid))
-                   FROM pg_partition_tree(x.indexrelid) p),
-                pg_relation_size(x.indexrelid))::bigint AS index_bytes,
-       index_deps.resolved_plan_source() AS source
-  FROM pg_index x
-  JOIN pg_class i ON i.oid = x.indexrelid
-  JOIN pg_class t ON t.oid = x.indrelid
-  JOIN pg_namespace n ON n.oid = i.relnamespace
- WHERE index_deps.resolved_plan_source() <> 'none'
-   AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'index_deps')
-   AND n.nspname NOT LIKE 'pg_toast%'
-   AND NOT x.indisprimary
-   AND NOT x.indisunique
-   AND NOT i.relispartition
-   AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = x.indexrelid)
-   AND NOT EXISTS (SELECT 1 FROM index_deps.index_dependents d
-                    WHERE coalesce(pg_partition_root(d.indexrelid), d.indexrelid) = x.indexrelid)
-   AND NOT EXISTS (SELECT 1 FROM index_deps.unresolved_plan_indexes u
-                    WHERE u.table_hint IS NULL OR u.table_hint = t.relname
-                       OR u.table_hint IN (SELECT pt.relname FROM pg_partition_tree(t.oid) a
-                                             JOIN pg_class pt ON pt.oid = a.relid));
-
 -- One row per index: the table it sits on (summed over the leaf partitions
 -- of a partitioned table) and the index's own scan counters.
 -- table_rows_est is the planner's estimate from the last VACUUM/ANALYZE
@@ -612,6 +575,46 @@ $$;
 
 GRANT SELECT ON index_deps.index_table_stats, index_deps.index_column_stats TO PUBLIC;
 
+-- Built-in scan evidence can cover gaps in the captured plans.
+-- User indexes that no captured plan references. Only as good as the plan
+-- source: queries without a captured plan, or evicted from
+-- pg_stat_statements, are invisible. Excludes PK, unique and constraint indexes.
+-- Also leaves out indexes on a table whose captured plans name an index
+-- that no longer exists (renamed or dropped): it may be one of these.
+-- With no plan source (plan_source = none, e.g. RDS) it returns no rows:
+-- nothing is known about any index, so nothing is reported as unused.
+-- Partitioned tables: one row per partitioned (parent) index, which counts
+-- as referenced when any index in its partition tree is; index_bytes is the
+-- whole tree. Attached partition indexes aren't listed on their own.
+CREATE VIEW index_deps.index_no_dependents AS
+SELECT n.nspname AS schemaname,
+       t.relname AS tablename,
+       i.relname AS indexname,
+       x.indexrelid,
+       coalesce((SELECT sum(pg_relation_size(p.relid))
+                   FROM pg_partition_tree(x.indexrelid) p),
+                pg_relation_size(x.indexrelid))::bigint AS index_bytes,
+       index_deps.resolved_plan_source() AS source
+  FROM pg_index x
+  JOIN pg_class i ON i.oid = x.indexrelid
+  JOIN pg_class t ON t.oid = x.indrelid
+  JOIN pg_namespace n ON n.oid = i.relnamespace
+  LEFT JOIN index_deps.index_table_stats ts ON ts.indexrelid = x.indexrelid
+ WHERE index_deps.resolved_plan_source() <> 'none'
+   AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'index_deps')
+   AND n.nspname NOT LIKE 'pg_toast%'
+   AND NOT x.indisprimary
+   AND NOT x.indisunique
+   AND NOT i.relispartition
+   AND coalesce(ts.idx_scan, 0) = 0
+   AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = x.indexrelid)
+   AND NOT EXISTS (SELECT 1 FROM index_deps.index_dependents d
+                    WHERE coalesce(pg_partition_root(d.indexrelid), d.indexrelid) = x.indexrelid)
+   AND NOT EXISTS (SELECT 1 FROM index_deps.unresolved_plan_indexes u
+                    WHERE u.table_hint IS NULL OR u.table_hint = t.relname
+                       OR u.table_hint IN (SELECT pt.relname FROM pg_partition_tree(t.oid) a
+                                             JOIN pg_class pt ON pt.oid = a.relid));
+
 -- One row per index (partition indexes folded into their parent): its role,
 -- how many captured queries used it, and a verdict.
 CREATE VIEW index_deps.index_usage AS
@@ -655,14 +658,20 @@ SELECT idx.schemaname, idx.tablename, idx.indexname, idx.indexrelid,
            THEN 'unknown: plans on this table name ' || un.names || ', which no longer exists (renamed or dropped?)'
          WHEN NOT idx.indisvalid
            THEN 'invalid: never used by the planner; drop it or REINDEX'
+         WHEN ts.idx_scan > 0
+           THEN 'unknown: PostgreSQL counted scans, but no captured query uses this index'
+                || coalesce('; ' || r.drop_blocker, '')
          WHEN r.drop_blocker IS NOT NULL
            THEN 'no captured query uses it, but ' || r.drop_blocker
          ELSE 'no captured query uses it: drop candidate (check on replicas and over a full business cycle)'
        END AS verdict,
        index_deps.resolved_plan_source() AS source,
-       index_deps.index_hints(idx.indexrelid) AS hints
+       index_deps.index_hints(idx.indexrelid) AS hints,
+       coalesce(ts.idx_scan, 0) AS idx_scan,
+       ts.last_idx_scan
   FROM idx
   CROSS JOIN LATERAL index_deps.index_role(idx.indexrelid) r
+  LEFT JOIN index_deps.index_table_stats ts ON ts.indexrelid = idx.indexrelid
   LEFT JOIN dep ON dep.indexrelid = idx.indexrelid
   LEFT JOIN LATERAL (
        SELECT string_agg(DISTINCT u.names, ', ') AS names

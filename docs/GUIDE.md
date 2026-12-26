@@ -83,7 +83,7 @@ Start with one verdict per index:
 
 ```sql
 SELECT indexname, index_role, drop_blocker, queries, calls_executed, last_seen,
-       tracked_since, verdict, hints
+       tracked_since, idx_scan, last_idx_scan, verdict, hints
   FROM pg_index_usage
  WHERE tablename = 'orders'
  ORDER BY verdict;
@@ -95,7 +95,9 @@ The `verdict` says one of:
 - `no recorded use since ...: drop candidate`;
 - `no recorded use since ..., but <blocker>` (it enforces a primary key, is referenced by a foreign key, ...);
 - `invalid` (for example a failed `CREATE INDEX CONCURRENTLY`);
-- `unknown` (entries were evicted, or sampling skipped statements).
+- `unknown` (tracking was incomplete, or PostgreSQL counted a scan with no recorded query).
+
+On PostgreSQL 16 and later, the native edition compares `last_idx_scan` with `tracked_since`. On PostgreSQL 15, `last_idx_scan` is null and any positive `idx_scan` makes the verdict unknown, even if the scans predate tracking. The SQL edition uses any positive count when a plan source is available because it has no matching tracking window. Both editions include scans from all leaf indexes of a partitioned index and leave indexes with this evidence out of the no-dependents lists. PostgreSQL's planner can scan indexes for range estimates, so a scan by itself cannot identify a dependent query.
 
 Always read `tracked_since`. A few days of tracking prove nothing about a monthly report. Cover a full business cycle, including month-end, on every instance.
 

@@ -94,6 +94,41 @@ SELECT indexname FROM index_deps.index_no_dependents WHERE schemaname = 'u' ORDE
  parent_unused_idx
 (3 rows)
 
+-- Built-in statistics can see a scan which the plan source missed.
+CREATE TABLE u.scan_gap (id int, a int);
+INSERT INTO u.scan_gap SELECT g, g FROM generate_series(1, 5000) g;
+CREATE INDEX scan_gap_a ON u.scan_gap (a);
+ANALYZE u.scan_gap;
+SET enable_seqscan = off;
+SELECT id FROM u.scan_gap WHERE a = 1;
+ id 
+----
+  1
+(1 row)
+
+RESET enable_seqscan;
+SELECT pg_stat_force_next_flush();
+ pg_stat_force_next_flush 
+--------------------------
+ 
+(1 row)
+
+SELECT si.idx_scan > 0 AS server_counted_scan, iu.queries = 0 AS no_captured_query,
+       iu.verdict LIKE 'unknown: PostgreSQL counted scans%' AS index_unknown
+  FROM index_deps.index_usage iu JOIN pg_stat_user_indexes si USING (indexrelid)
+ WHERE iu.indexname = 'scan_gap_a';
+ server_counted_scan | no_captured_query | index_unknown 
+---------------------+-------------------+---------------
+ t                   | t                 | t
+(1 row)
+
+SELECT count(*) AS listed_as_unused FROM index_deps.index_no_dependents
+ WHERE indexname = 'scan_gap_a';
+ listed_as_unused 
+------------------
+                0
+(1 row)
+
 -- No plan source: every verdict is unknown.
 UPDATE index_deps.config SET value = 'none' WHERE key = 'plan_source';
 SELECT DISTINCT verdict FROM index_deps.index_usage WHERE schemaname = 'u';
@@ -126,9 +161,10 @@ DROP OWNED BY u_analyst;
 DROP ROLE u_analyst;
 UPDATE index_deps.config SET value = 'auto' WHERE key = 'plan_source';
 DROP SCHEMA u CASCADE;
-NOTICE:  drop cascades to 5 other objects
+NOTICE:  drop cascades to 6 other objects
 DETAIL:  drop cascades to table u.parent
 drop cascades to table u.child
 drop cascades to table u.booking
 drop cascades to table u.ev
 drop cascades to table u.plans
+drop cascades to table u.scan_gap

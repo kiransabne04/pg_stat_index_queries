@@ -50,6 +50,22 @@ SELECT tablename, indexname, queries, calls, verdict
 
 SELECT indexname FROM index_deps.index_no_dependents WHERE schemaname = 'u' ORDER BY indexname;
 
+-- Built-in statistics can see a scan which the plan source missed.
+CREATE TABLE u.scan_gap (id int, a int);
+INSERT INTO u.scan_gap SELECT g, g FROM generate_series(1, 5000) g;
+CREATE INDEX scan_gap_a ON u.scan_gap (a);
+ANALYZE u.scan_gap;
+SET enable_seqscan = off;
+SELECT id FROM u.scan_gap WHERE a = 1;
+RESET enable_seqscan;
+SELECT pg_stat_force_next_flush();
+SELECT si.idx_scan > 0 AS server_counted_scan, iu.queries = 0 AS no_captured_query,
+       iu.verdict LIKE 'unknown: PostgreSQL counted scans%' AS index_unknown
+  FROM index_deps.index_usage iu JOIN pg_stat_user_indexes si USING (indexrelid)
+ WHERE iu.indexname = 'scan_gap_a';
+SELECT count(*) AS listed_as_unused FROM index_deps.index_no_dependents
+ WHERE indexname = 'scan_gap_a';
+
 -- No plan source: every verdict is unknown.
 UPDATE index_deps.config SET value = 'none' WHERE key = 'plan_source';
 SELECT DISTINCT verdict FROM index_deps.index_usage WHERE schemaname = 'u';

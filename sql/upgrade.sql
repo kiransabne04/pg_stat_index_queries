@@ -54,7 +54,13 @@ SELECT extversion FROM pg_extension WHERE extname = 'pg_stat_index_queries';
 SELECT drop_blocker LIKE 'foreign-key checks use it: up_child_pid_fkey%' AS fk_blocker
   FROM pg_index_role('up_child_pid_idx');
 DROP TABLE up_child, up_parent;
--- The upgraded objects (0.1 -> ... -> 0.10) must be identical to a fresh install.
+-- 0.10 -> 0.11: expose built-in scan evidence.
+ALTER EXTENSION pg_stat_index_queries UPDATE TO '0.11';
+SELECT extversion FROM pg_extension WHERE extname = 'pg_stat_index_queries';
+SELECT count(*) = 2 AS scan_evidence_columns
+  FROM pg_attribute WHERE attrelid = 'pg_index_usage'::regclass
+   AND attname IN ('idx_scan', 'last_idx_scan');
+-- The upgraded objects (0.1 -> ... -> 0.11) must be identical to a fresh install.
 CREATE TEMP TABLE defs_upgraded AS
 SELECT CASE d.classid WHEN 'pg_proc'::regclass THEN 'function ' || d.objid::regprocedure::text
                       ELSE 'view ' || d.objid::regclass::text END AS name,

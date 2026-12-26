@@ -2,6 +2,8 @@
 
 ## Native extension (`pg_stat_index_queries.c`)
 
+The native module adapts `pg_stat_statements` patterns for the shared-memory hash and locks, hook registration and executor nesting, statistics persistence at startup and shutdown, and eviction by sorting shared entries under an exclusive lock. `LICENSE` includes PostgreSQL's full copyright notice for those portions. [Upstream source](https://github.com/postgres/postgres/blob/REL_17_STABLE/contrib/pg_stat_statements/pg_stat_statements.c)
+
 ```
 ExecutorRun / ExecutorFinish / ProcessUtility   -> track nesting level; ProcessUtility also re-keys entries after REINDEX CONCURRENTLY (0.10)
 ExecutorEnd                                     -> walk PlanState tree, add index OIDs to a backend-local pending table
@@ -25,7 +27,8 @@ background worker "saver" (0.10)               -> save file every save_interval 
 REINDEX CONCURRENTLY swaps in a new index (new OID) under the old name and drops the old one. For every `ReindexStmt` the ProcessUtility hook flushes the session's counts and records name + schema of each index tracked in the current database (allocated in `PortalContext`, which survives the command's internal commits). After the command succeeds, an index whose old OID is gone and whose name resolves to another OID gets its entries moved under the exclusive lock, merged with entries the new index already has. Plain REINDEX keeps the OID, so nothing moves. Not moved: other sessions' unflushed counts, and tables finished by a SCHEMA/DATABASE run that later failed.
 
 ### ALTER TABLE rebuilding indexes (0.10.1)
-`ALTER COLUMN TYPE` and (PG 17+) `SET EXPRESSION` recreate every index on the changed columns under the same name with a new OID, by running the old index's `pg_get_indexdef_string`. The hook captures only for those subcommands, and not when the same statement adds or drops an index or constraint (a different index could then take a rebuilt one's name). It records the definition of each tracked index of the table and its partitions; after the command, an index whose old OID is gone moves its entries to the index now holding its name if that index is on the same table and prints the same definition.
+
+`ALTER COLUMN TYPE` and, on PostgreSQL 17+, `SET EXPRESSION` can rebuild indexes under new OIDs by reusing their definitions. The utility hook captures definitions for tracked indexes on the table and its partitions. If the old OID disappears and its name resolves to an index on the same table with the same definition, the hook queues an OID mapping. At commit it moves the shared hash entries in command order. A rollback discards the mapping, and releasing a savepoint passes its mappings to the enclosing transaction.
 
 Definitions are read with `indexdef_nowait()`: `pg_get_indexdef_string` locks the index's table, and the capture runs before ALTER TABLE takes its own locks, so waiting there while holding the index could deadlock with another session and fail the user's ALTER. It locks the table, then the index, without waiting, and skips the index when either is busy or gone.
 

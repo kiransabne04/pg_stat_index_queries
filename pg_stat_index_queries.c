@@ -27,6 +27,11 @@
  * Copyright (c) 2026, Kiran Sabne
  * Released under the PostgreSQL License.
  *
+ * Portions (hook setup, shared hash, stats file, eviction) adapted from
+ * contrib/pg_stat_statements,
+ * Copyright (c) 2008-2024, PostgreSQL Global Development Group.
+ * See LICENSE for the full notice.
+ *
  *-------------------------------------------------------------------------
  */
 #include "postgres.h"

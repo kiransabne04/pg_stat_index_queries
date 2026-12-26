@@ -770,6 +770,49 @@ BEGIN
 END;
 $$;
 
+-- True for a statement that contains a query which may use an index, but
+-- that index_drop_impact can't compare: DECLARE CURSOR, COPY (query),
+-- CREATE TABLE AS, SELECT INTO, CREATE and REFRESH MATERIALIZED VIEW,
+-- EXPLAIN, CALL and DO. Only looks at the text. Comments, strings and
+-- parentheses are blanked first (a quoted name leaves one "), so that AS and
+-- INTO are found as keywords only.
+CREATE FUNCTION index_deps.contains_query(p_query text)
+RETURNS boolean
+LANGUAGE plpgsql IMMUTABLE STRICT
+AS $$
+DECLARE
+    q     text;
+    prev  text;
+BEGIN
+    q := pg_catalog.regexp_replace(p_query,
+             '\m[eE]''(?:[^''\\]|\\.|'''')*''|''(?:[^'']|'''')*''|(")(?:[^"]|"")*"|/\*(?:[^*]|\*+[^*/])*\*+/|--[^\n]*',
+             ' \1 ', 'g');
+
+    IF q ~* '^\s*(explain|call|do|declare)\M'
+       OR q ~* '^\s*copy\s*\('
+       OR q ~* '^\s*(create|refresh)\s+materialized\s+view\M' THEN
+        RETURN true;
+    END IF;
+    IF q !~* '^\s*(create|select|with)\M' THEN
+        RETURN false;
+    END IF;
+
+    LOOP
+        prev := q;
+        q := pg_catalog.regexp_replace(q, '\([^()]*\)', ' ', 'g');
+        EXIT WHEN q = prev;
+    END LOOP;
+    -- AS and INTO used as names: "s.as", "SELECT a AS into".
+    q := pg_catalog.regexp_replace(q, '\.\s*(as|into)\M|\mas\s+into\M', ' ', 'gi');
+
+    IF q ~* '^\s*create\M' THEN
+        RETURN q ~* '^\s*create\s+((global|local)\s+)?((temp|temporary|unlogged)\s+)?table\M.*\mas\M';
+    END IF;
+    -- SELECT INTO, but not WITH ... INSERT INTO or MERGE INTO.
+    RETURN pg_catalog.regexp_replace(q, '\m(insert|merge)\s+into\M', ' ', 'gi') ~* '\minto\M';
+END;
+$$;
+
 -- Planning a query runs IMMUTABLE functions in it that have constant
 -- arguments, with the caller's privileges. So a query is planned only when
 -- a role that has the caller's privileges (the caller, a superuser, a member
@@ -913,9 +956,16 @@ BEGIN
     -- privileges (pg_has_role USAGE; true for superusers). Dropped roles
     -- don't count. The text is one that such a role recorded when there is
     -- one (texts of one query ID can differ in comments).
+    -- kind: "compare" statements are planned or shown as skipped, up to
+    -- p_max_queries. Dependents that can't be compared are always listed:
+    -- "contains query" (contains_query()) and "no text" (not in
+    -- pg_stat_statements: evicted, reset, or the inner query of a cursor).
+    -- "omit" statements are only counted: other utility statements, and
+    -- this function's own EXPLAINs (pg_stat_statements.track = all).
     FOR r IN EXECUTE format($q$
-        SELECT t.queryid, t.calls, coalesce(t.trusted_query, t.any_query) AS query,
-               t.trusted_query IS NOT NULL AS trusted, t.roles
+        WITH candidates AS (
+            SELECT t.queryid, t.calls, coalesce(t.trusted_query, t.any_query) AS query,
+                   t.trusted_query IS NOT NULL AS trusted, t.roles
           FROM (SELECT (c.e ->> 0)::bigint AS queryid, (c.e ->> 1)::bigint AS calls,
                        max(s.query) FILTER (WHERE CASE WHEN ro.oid IS NOT NULL
                                                        THEN pg_has_role(s.userid, current_user, 'USAGE')
@@ -923,13 +973,41 @@ BEGIN
                        max(s.query) AS any_query,
                        string_agg(DISTINCT coalesce(ro.rolname::text, s.userid::text), ', ') AS roles
                   FROM jsonb_array_elements(coalesce($2, '[]')) AS c(e)
-                  JOIN %s s
+                  LEFT JOIN %s s
                     ON s.queryid = (c.e ->> 0)::bigint
                    AND s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
                   LEFT JOIN pg_roles ro ON ro.oid = s.userid
                  GROUP BY 1, 2) t
-         ORDER BY 2 DESC NULLS LAST
-         LIMIT $1 $q$, v_pgss) USING p_max_queries, v_cands
+        ), classified AS (
+            SELECT c.queryid, c.calls, c.query, c.trusted, c.roles,
+                   CASE WHEN c.query IS NULL THEN 'no text'
+                        WHEN starts_with(c.query, 'EXPLAIN (GENERIC_PLAN, FORMAT JSON) ') THEN 'omit'
+                        WHEN index_deps.contains_query(c.query) THEN 'contains query'
+                        WHEN c.query = '<insufficient privilege>' OR
+                       regexp_replace(c.query, '^(\s*(/\*([^*]|\*+[^*/])*\*+/|--[^\n]*(\n|$)))+\s*', '')
+                         ~* '^\s*(\(*\s*(select|with|values|table|insert|update|delete|merge)\M|prepare\s+(?:"(?:[^"]|"")+"|[[:alnum:]_]+)\s*(?:\(((?:[^()]|\([^()]*\))*)\))?\s+as\s+)'
+                        THEN 'compare'
+                        ELSE 'omit' END AS kind
+              FROM candidates c
+        ), limited AS (
+            SELECT queryid, calls, query, trusted, roles, kind
+              FROM classified
+             WHERE kind = 'compare'
+             ORDER BY calls DESC NULLS LAST
+             LIMIT $1
+        )
+        SELECT queryid, calls, query, trusted, roles, kind, 0::bigint AS omitted
+          FROM limited
+        UNION ALL
+        SELECT queryid, calls, query, trusted, roles, kind, 0
+          FROM classified
+         WHERE kind IN ('contains query', 'no text')
+        UNION ALL
+        SELECT NULL, NULL, NULL, NULL, NULL, 'omit', count(*)
+          FROM classified
+         WHERE kind = 'omit'
+        HAVING count(*) > 0
+        ORDER BY omitted, calls DESC NULLS LAST $q$, v_pgss) USING p_max_queries, v_cands
     LOOP
         queryid := r.queryid;
         calls := r.calls;
@@ -939,6 +1017,25 @@ BEGIN
         uses_index_now := NULL; uses_index_after := NULL; plan_changed := NULL;
         shape_with := NULL; shape_without := NULL;
         note := 'candidates from ' || v_source || coalesce('; ' || v_stats_note, '');
+
+        IF r.omitted > 0 THEN
+            note := format('omitted %s utility %s', r.omitted,
+                           CASE WHEN r.omitted = 1 THEN 'statement' ELSE 'statements' END);
+            RETURN NEXT;
+            CONTINUE;
+        END IF;
+
+        IF r.kind = 'no text' THEN
+            note := 'not compared: query text not found';
+            RETURN NEXT;
+            CONTINUE;
+        END IF;
+
+        IF r.kind = 'contains query' THEN
+            note := 'not compared: contains a query that may use this index; check it with EXPLAIN';
+            RETURN NEXT;
+            CONTINUE;
+        END IF;
 
         IF clock_timestamp() - v_start > make_interval(secs => p_timeout_ms / 1000.0) THEN
             note := format('skipped: time budget used up (p_timeout_ms = %s)', p_timeout_ms);
@@ -1075,7 +1172,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION index_deps.index_drop_impact(regclass, boolean, integer, integer, boolean) IS
-'Estimate what happens to dependent queries if an index is dropped. Hides the index with HypoPG (this session only), re-plans with EXPLAIN (GENERIC_PLAN), compares cost and plan shape. Never executes queries or drops anything. Works in read-only transactions. An index already hidden in this session (hypopg_hide_index) is left hidden and not compared. p_timeout_ms is a time budget for the whole call. Queries recorded only by roles without your privileges are skipped unless p_trust_other_roles (planning runs functions in the query text as you).';
+'Estimate what happens to dependent queries if an index is dropped. Hides the index with HypoPG (this session only), re-plans with EXPLAIN (GENERIC_PLAN), compares cost and plan shape. Never executes queries or drops anything. Works in read-only transactions. An index already hidden in this session (hypopg_hide_index) is left hidden and not compared. Statements that contain a query (cursors, COPY (query), CREATE TABLE AS, CALL, ...) and dependents whose text is not in pg_stat_statements are listed as not compared. Other utility statements are omitted and counted in a summary row. p_timeout_ms is a time budget for the whole call. Queries recorded only by roles without your privileges are skipped unless p_trust_other_roles (planning runs functions in the query text as you).';
 
 GRANT USAGE ON SCHEMA index_deps TO PUBLIC;
 GRANT SELECT ON index_deps.plan_index_usage, index_deps.index_dependents,

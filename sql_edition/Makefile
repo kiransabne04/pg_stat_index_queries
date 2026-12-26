@@ -7,6 +7,7 @@ REGRESS = parse dependents query_stats drop_impact usage stats fk_support securi
 REGRESS_OPTS = --temp-instance=./tmp_check --temp-config=./test/pg.conf
 # C collation so ORDER BY on names is the same on every machine.
 NO_LOCALE = 1
+TAP_TESTS = 1
 
 PG_CONFIG ?= pg_config
 PGXS := $(shell $(PG_CONFIG) --pgxs)

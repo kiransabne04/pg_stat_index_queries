@@ -72,8 +72,10 @@ make -C sql_edition install
 ```
 
 ```
-shared_preload_libraries = 'pg_stat_statements,pg_stat_plans,pg_stat_index_queries'
+shared_preload_libraries = 'pg_stat_plans,pg_stat_statements,pg_stat_index_queries'
 ```
+
+List `pg_stat_plans` before `pg_stat_statements`. In the other order, pg_stat_plans 2.1 keeps utility statements out of pg_stat_statements (seen on PG 17), so `index_drop_impact()` can't list or count them.
 
 ```sql
 CREATE EXTENSION pg_stat_statements;

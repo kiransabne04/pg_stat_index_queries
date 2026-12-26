@@ -2,7 +2,7 @@
 # Build the PGXN distribution zip from a committed git revision.
 #
 #   scripts/release.sh            # zip of HEAD, version from META.json
-#   scripts/release.sh v0.10.3    # zip of a tag (or any commit)
+#   scripts/release.sh v0.11.0    # zip of a tag (or any commit)
 #   make dist                     # same as the first form
 #
 # Output: pg_stat_index_queries-<version>.zip in the repository root, with

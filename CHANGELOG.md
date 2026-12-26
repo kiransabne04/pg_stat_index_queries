@@ -1,10 +1,10 @@
 # Changelog
 
-**Version numbers.** A release has one number, used for the git tag, the GitHub release and `version` in `META.json` (PGXN): 0.10.3 below. The header of each entry also gives the two extensions' own versions:
+**Version numbers.** A release has one number, used for the git tag, the GitHub release and `version` in `META.json` (PGXN): 0.11.0 below. The header of each entry also gives the two extensions' own versions:
 - **Native `pg_stat_index_queries`** (e.g. 0.10.2) is the version of the C library. Its `default_version` in `pg_stat_index_queries.control` is the version of its SQL objects, and only changes when they do: 0.10, 0.10.1 and 0.10.2 all install as `0.10` (`SELECT extversion FROM pg_extension` shows `0.10`). Moving between them is a rebuild and restart; `ALTER EXTENSION ... UPDATE` has nothing to do.
 - **SQL edition `pg_index_deps`** (e.g. 0.10) is its `default_version`; every change to it has an upgrade script. `META.json` writes it as semver (0.10.0).
 
-## Unreleased
+## 0.11.0 (unreleased): native 0.11, SQL edition pg_index_deps 0.11
 
 - Native index history survives a rolled-back `ALTER TABLE` or savepoint. History moves at commit, including when a transaction rebuilds an index twice, without taking extra slots in the shared hash. Two-phase commit is the exception: `PREPARE TRANSACTION` after such a rebuild flags tracking as incomplete, and `COMMIT PREPARED` doesn't move the history. The guide describes it.
 - Both editions now report `unknown` when PostgreSQL counted an index scan without a corresponding recorded or captured query. The usage views expose `idx_scan` and `last_idx_scan`, including scans of leaf partition indexes. The no-dependents views exclude indexes with the same scan evidence. Install or upgrade the SQL objects to 0.11.
@@ -17,8 +17,12 @@
 - CI: the SQL edition job installs IPC::Run for the TAP tests, and the native extension so that it is tested as a source for `index_drop_impact()`.
 - Benchmark history lives in the benchmark guide, and the license credits the PostgreSQL code adapted from `pg_stat_statements` and carries PostgreSQL's full copyright notice.
 - Docs: the README is now organised around the questions people ask about an index, with a comparison table and a short list of limits. The object and settings reference moved to `docs/GUIDE.md`. The maintainer's site links and contact are restored. `META.json` has more tags, and the repository gains `CITATION.cff` and issue forms. No code change.
+- Stress harness: two more sessions rebuild indexes with `ALTER TABLE` in transactions that commit, roll back, or roll back to a savepoint, while the rest of the load runs. The run fails if any of these kinds never succeeded.
 
 ## 0.10.3 (2026-11-29): native 0.10.2, SQL edition pg_index_deps 0.10
+
+This version was only available from `main`. It was never tagged and has no GitHub release. The last tag before 0.11.0 is v0.10.2.
+
 - **Out of memory while recording no longer fails the user's query** (the allocations that grow with the workload). The per-statement index list and the eviction sort array now use `palloc_extended(MCXT_ALLOC_NO_OOM)`. If the index list can't grow, the statement is not recorded and the `sampled` flag is set, so `pg_index_usage` says "unknown" instead of "no recorded use"; if eviction can't sort, nothing is evicted and the counts stay pending for the next flush. Small fixed-size allocations in the backend-local hash tables can still raise "out of memory", as in pg_stat_statements: see ARCHITECTURE. Not covered by a test (no fault injection).
 - **No unnecessary eviction when two backends insert the same key.** A flush released the shared lock, took the exclusive one and evicted when full before checking whether another backend had inserted the key in between; it now looks the key up first and evicts only for a new key. Not covered by a test (the race can't be forced from SQL); existing eviction tests pass.
 - **Column history could turn "complete" after a restart** (library only: restart, no `ALTER EXTENSION`). Stats file formats 3 (0.8–0.10.1) saved the column masks but not `cols_complete`, and every format 3 entry loaded as complete. So an entry loaded from a pre-0.8 file (`columns_complete = false`) came back `true` after the next restart, and `pg_index_column_usage` could report a column as not searched when its earlier uses were never recorded. New stats file format 4 stores the flag per entry. **Upgrade effect:** format 3 files can't show which entries had lost the flag, so all their entries load as `columns_complete = false` (counts and column sets kept; column usage says "unknown" until `pg_stat_index_queries_reset()`). A downgrade to 0.10.1 ignores a format 4 file (LOG "ignoring invalid … file") and starts from zero. `t/004_columns` checks two restarts and a crash after loading a format 2 file, and the format 3 path; `t/006_review` uses format 4 and rejects a flag byte other than 0/1. Found by external review (4 Nov 2026).

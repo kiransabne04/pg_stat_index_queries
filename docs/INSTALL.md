@@ -27,7 +27,9 @@ CREATE EXTENSION pg_stat_index_queries;
 
 Do the same on each replica: each server only sees the queries it runs.
 
-**Upgrading to native 0.11.** Install the new library and SQL scripts, restart PostgreSQL, then run `ALTER EXTENSION pg_stat_index_queries UPDATE TO '0.11';` in each database where it is installed. Existing counters are kept. For a packaged SQL edition install, run `ALTER EXTENSION pg_index_deps UPDATE TO '0.11';`. For a pg_tle install, run the new `sql_edition/install_pg_tle.sql` before the same update.
+**Upgrading to native 0.11.** Install the new library and SQL scripts, restart PostgreSQL, then run `ALTER EXTENSION pg_stat_index_queries UPDATE TO '0.11';` in each database where it is installed. Existing counters are kept. For a packaged SQL edition install, run `ALTER EXTENSION pg_index_deps UPDATE TO '0.11';`. For a pg_tle install, run the new `sql_edition/install_pg_tle.sql` before the same update. The SQL edition needs no restart.
+
+These steps also work directly from v0.10.2 (native 0.10.1, SQL edition 0.9). Column history saved by native 0.10.1 or earlier is then marked incomplete; see the 0.10.1 → 0.10.2 note below.
 
 **Upgrading 0.1 → 0.2:** install the new build, restart, then `ALTER EXTENSION pg_stat_index_queries UPDATE TO '0.2';`.
 

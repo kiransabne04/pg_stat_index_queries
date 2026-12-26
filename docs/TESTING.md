@@ -74,6 +74,17 @@ Expect `t/001_persistence.pl .. ok`, `t/002_eviction.pl ..... ok` and `Result: P
 | PostgreSQL 19.0 (27 Nov 2026): native build (`COPT=-Werror`), 13 regression suites, 6 TAP files (91 tests) | Pass via `scripts/ci-local.sh native 19` (ubuntu:24.04, PGDG `postgresql-19` 19.0-2.pgdg24.04+1, linux/arm64). Needed one build fix: PG 19's `ShmemInitHash` takes one size argument (no `init_size`), and `heap_form_tuple` / `tuplestore_putvalues` need their headers included directly |
 | PostgreSQL 19.0 (27 Nov 2026): SQL edition, 9 suites (pg_stat_plans 2.1 + PGDG HypoPG) | Pass via `scripts/ci-local.sh sql-edition 19` (linux/arm64). No SQL change needed |
 
+## Upgrades to 0.11 (26 Dec 2026)
+
+Each run installed the old version, recorded queries, installed 0.11, restarted and ran the updates. Docker, Debian PGDG packages, arm64; pg_tle built from its main branch (48901f6).
+
+| From | PostgreSQL | Native counters | SQL edition (PG 16 and later) |
+|---|---|---|---|
+| v0.10.2 tag (native 0.10.1, SQL edition 0.9) | 15.19, 16.15, 17.11, 18.6 | All 5 entries and their counts kept; `columns_complete` = false | Packaged and pg_tle updates reach 0.11 and keep `plan_source`; plain install dropped and reinstalled |
+| 0.10.3 from `main` (c38d237; native 0.10.2, SQL edition 0.10) | 15.19, 16.15, 17.11, 18.6, 19.0 | All 5 entries and their counts kept; `columns_complete` = true | Same |
+
+After every update the functions and views were identical to a fresh 0.11 install. v0.10.2 doesn't support PostgreSQL 19.
+
 ## Assertion + sanitizer build and stress (28 Oct 2026)
 
 `test/stress/Dockerfile` builds PostgreSQL from source with `--enable-cassert`, AddressSanitizer and UndefinedBehaviorSanitizer, and the extension against it (`-Werror`). `test/stress/stress.sh` then runs, for `DUR` seconds per phase, reads through dynamic SQL in PL/pgSQL (many query IDs; `max = 200` forces eviction), foreign-key cascades, cursors, sampling / `flush_interval = 0` / EXPLAIN / parallel queries, and all views. A noise loop meanwhile resets, runs REINDEX (plain and CONCURRENTLY, index, table and partitioned), drops and recreates indexes, reloads `save_interval` (0, 1, 2), and cancels and terminates backends. Between phases it kills a process with SIGKILL (crash restart), SIGKILLs the saver three times, corrupts the snapshot, restarts fast under load, and checks that counters survive a final crash.
@@ -106,6 +117,20 @@ Same harness, with two new noise cases: `ALTER TABLE tN ALTER COLUMN a|b TYPE bi
 | PG 18.1 assert + ASan/UBSan | pass | `DUR=120`: ~1.29M transactions, 192 → 192, 39 `bigint`, NO FINDINGS |
 
 No sanitizer report, TRAP, PANIC or `deadlock detected` in any run; the only ERRORs are the harness's own cancels, terminations, shutdowns and restarts (plus, on PG 17, PostgreSQL's parallel-worker messages on cancel).
+
+### Rerun for 0.11.0 (26 Dec 2026)
+
+The harness has two more sessions that rebuild indexes with `ALTER TABLE` inside transactions: committed, rolled back, rolled back to a savepoint, and committed after a second rebuild was undone ("mixed"). The run fails if any kind never succeeds. Product code: `a2b0bf6`.
+
+| Build | Regression + TAP | Stress, `DUR=120` | Rebuilds: commit / rollback / savepoint / mixed |
+|---|---|---|---|
+| PG 17.12 assert + ASan/UBSan | 13 suites + 134 TAP checks pass, no reports | ~1.55M transactions, 5 intended SIGKILLs, counters kept (195 → 195), NO FINDINGS | 715 / 691 / 664 / 708 |
+| PG 19.0 assert + ASan/UBSan | 13 suites + 134 TAP checks pass, no reports | ~1.70M transactions, 5 intended SIGKILLs, counters kept (198 → 198), NO FINDINGS | 502 / 520 / 529 / 496 |
+
+No sanitizer report, TRAP or PANIC. Two kinds of error were not in earlier runs:
+
+- `deadlock detected` (6 on PG 17, 9 on PG 19), between `ALTER TABLE` and `REINDEX TABLE CONCURRENTLY` on the same table. The harness didn't run these at the same time before. PostgreSQL does this without the extension: a 40-second run of the same two statements on PG 17.11 gave 88 deadlocks with the library off and 76 with it on.
+- `could not attach to dynamic shared area` (10 on PG 19). PostgreSQL raises it when it can't attach to shared memory that parallel workers use. The extension doesn't use that memory, and the harness cancels and terminates parallel queries on purpose.
 
 ## Index lab (Docker, 24 Oct 2026)
 

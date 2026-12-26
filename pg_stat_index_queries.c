@@ -200,6 +200,17 @@ typedef struct pgsiqReindexed
 	char	   *def;			/* ALTER TABLE: definition before; else NULL */
 } pgsiqReindexed;
 
+typedef struct pgsiqAlterRekey
+{
+	struct pgsiqAlterRekey *next;
+	SubTransactionId subid;
+	int			nindexes;
+	pgsiqReindexed indexes[FLEXIBLE_ARRAY_MEMBER];
+} pgsiqAlterRekey;
+
+static pgsiqAlterRekey *alter_rekeys = NULL;
+static pgsiqEntry *alter_scratch = NULL;
+
 /* ---------- GUCs ---------- */
 
 typedef enum
@@ -303,10 +314,15 @@ static bool pgsiq_write_file(const char *path, const pgsiqEntry *entries,
 							 TimestampTz stats_reset, bool sampled);
 static void pgsiq_periodic_save(void);
 static inline void mark_dirty(void);
+static void mark_sampled(void);
 static bool alter_rebuilds_indexes(AlterTableStmt *stmt);
 static char *indexdef_nowait(Oid index);
 static pgsiqReindexed *reindex_capture(int *n, Oid table);
 static void reindex_rekey(pgsiqReindexed *idx, int n, Oid table);
+static void reindex_move(pgsiqReindexed *idx, int n, pgsiqEntry *moved);
+static void alter_xact_callback(XactEvent event, void *arg);
+static void alter_subxact_callback(SubXactEvent event, SubTransactionId subid,
+								  SubTransactionId parent, void *arg);
 
 PG_FUNCTION_INFO_V1(pg_stat_index_queries);
 PG_FUNCTION_INFO_V1(pg_stat_index_queries_0_8);
@@ -1222,6 +1238,8 @@ reindex_capture(int *n, Oid table)
 	int			i;
 	int			j;
 	Oid			prev = InvalidOid;
+	pgsiqAlterRekey *rekey;
+	Size		queued = 0;
 
 	*n = 0;
 	if (!pgsiq || !pgsiq_hash)
@@ -1232,8 +1250,13 @@ reindex_capture(int *n, Oid table)
 
 	old = MemoryContextSwitchTo(PortalContext ? PortalContext : CurrentMemoryContext);
 
+	/* An earlier ALTER's destination may have no shared entries yet. */
+	if (OidIsValid(table))
+		for (rekey = alter_rekeys; rekey; rekey = rekey->next)
+			queued += rekey->nindexes;
+
 	LWLockAcquire(pgsiq->lock, LW_SHARED);
-	idx = palloc_extended(Max(hash_get_num_entries(pgsiq_hash), 1) *
+	idx = palloc_extended(Max(hash_get_num_entries(pgsiq_hash) + queued, 1) *
 						  sizeof(pgsiqReindexed), MCXT_ALLOC_HUGE);
 	nall = 0;
 	hash_seq_init(&hash_seq, pgsiq_hash);
@@ -1241,6 +1264,10 @@ reindex_capture(int *n, Oid table)
 		if (entry->key.dbid == MyDatabaseId)
 			idx[nall++].oldoid = entry->key.indexrelid;
 	LWLockRelease(pgsiq->lock);
+	if (OidIsValid(table))
+		for (rekey = alter_rekeys; rekey; rekey = rekey->next)
+			for (i = 0; i < rekey->nindexes; i++)
+				idx[nall++].oldoid = rekey->indexes[i].newoid;
 
 	qsort(idx, nall, sizeof(pgsiqReindexed), oid_cmp_reindexed);
 
@@ -1315,17 +1342,12 @@ reindex_capture(int *n, Oid table)
  * TABLE (table valid) the new index must also be on the same table and have
  * the same definition: PostgreSQL rebuilds it by running the old index's
  * pg_get_indexdef_string, so anything else is a different index and keeps
- * no history. Move its entries to the new OID, merging with any the new
- * index already has. Other sessions' not yet flushed counts still arrive
- * under the old OID, which the views ignore.
+ * no history. Resolve the mappings now, while catalog access is legal.
+ * REINDEX moves history immediately; ALTER TABLE waits for commit.
  */
 static void
 reindex_rekey(pgsiqReindexed *idx, int n, Oid table)
 {
-	HASH_SEQ_STATUS hash_seq;
-	pgsiqEntry *entry;
-	pgsiqEntry *moved;
-	int			nmoved = 0;
 	int			nchanged = 0;
 	int			i;
 
@@ -1369,64 +1391,57 @@ reindex_rekey(pgsiqReindexed *idx, int n, Oid table)
 	{
 		pgsiq_flush(true);
 
-		LWLockAcquire(pgsiq->lock, LW_EXCLUSIVE);
-
-		moved = palloc_extended(Max(hash_get_num_entries(pgsiq_hash), 1) *
-								sizeof(pgsiqEntry), MCXT_ALLOC_HUGE);
-		hash_seq_init(&hash_seq, pgsiq_hash);
-		while ((entry = hash_seq_search(&hash_seq)) != NULL)
+		if (OidIsValid(table))
 		{
-			pgsiqReindexed key;
-			pgsiqReindexed *r;
+			pgsiqAlterRekey *rekey;
+			pgsiqAlterRekey **tail = &alter_rekeys;
+			static bool callbacks_registered = false;
 
-			if (entry->key.dbid != MyDatabaseId)
-				continue;
-			key.oldoid = entry->key.indexrelid;
-			r = bsearch(&key, idx, n, sizeof(pgsiqReindexed), oid_cmp_reindexed);
-			if (r == NULL || !OidIsValid(r->newoid))
-				continue;
-			moved[nmoved] = *entry;
-			moved[nmoved].key.indexrelid = r->newoid;
-			nmoved++;
-			/* Removing the element just returned is allowed during a scan. */
-			hash_search(pgsiq_hash, &entry->key, HASH_REMOVE, NULL);
-		}
-
-		/* Exclusive lock held: no spinlocks needed. */
-		for (i = 0; i < nmoved; i++)
-		{
-			pgsiqEntry *m = &moved[i];
-			bool		found;
-
-			entry = (pgsiqEntry *) hash_search(pgsiq_hash, &m->key,
-											   HASH_ENTER, &found);
-			if (!found)
+			if (!callbacks_registered)
 			{
-				SpinLockInit(&entry->mutex);
-				entry->calls_executed = m->calls_executed;
-				entry->calls_planned = m->calls_planned;
-				entry->first_seen = m->first_seen;
-				entry->last_seen = m->last_seen;
-				entry->cond_cols = m->cond_cols;
-				entry->order_cols = m->order_cols;
-				entry->cols_complete = m->cols_complete;
-				continue;
+				RegisterXactCallback(alter_xact_callback, NULL);
+				RegisterSubXactCallback(alter_subxact_callback, NULL);
+				callbacks_registered = true;
 			}
-			entry->calls_executed = add_sat(entry->calls_executed, m->calls_executed);
-			entry->calls_planned = add_sat(entry->calls_planned, m->calls_planned);
-			if (m->first_seen < entry->first_seen)
-				entry->first_seen = m->first_seen;
-			if (m->last_seen > entry->last_seen)
-				entry->last_seen = m->last_seen;
-			entry->cond_cols |= m->cond_cols;
-			entry->order_cols |= m->order_cols;
-			entry->cols_complete = entry->cols_complete && m->cols_complete;
-		}
+			if (!alter_scratch)
+				alter_scratch = MemoryContextAllocExtended(TopTransactionContext,
+													  (Size) pgsiq_max * sizeof(pgsiqEntry),
+													  MCXT_ALLOC_HUGE | MCXT_ALLOC_NO_OOM);
+			rekey = MemoryContextAllocExtended(TopTransactionContext,
+												   offsetof(pgsiqAlterRekey, indexes) +
+												   (Size) nchanged * sizeof(pgsiqReindexed),
+												   MCXT_ALLOC_HUGE | MCXT_ALLOC_NO_OOM);
+			if (rekey && alter_scratch)
+			{
+				rekey->next = NULL;
+				rekey->subid = GetCurrentSubTransactionId();
+				rekey->nindexes = 0;
+				for (i = 0; i < n; i++)
+					if (OidIsValid(idx[i].newoid))
+					{
+						pgsiqReindexed *mapping = &rekey->indexes[rekey->nindexes++];
 
-		LWLockRelease(pgsiq->lock);
-		pfree(moved);
-		if (nmoved > 0)
-			mark_dirty();
+						mapping->oldoid = idx[i].oldoid;
+						mapping->newoid = idx[i].newoid;
+					}
+				while (*tail)
+					tail = &(*tail)->next;
+				*tail = rekey;
+			}
+			else
+				mark_sampled();
+		}
+		else
+		{
+			pgsiqEntry *moved;
+
+			LWLockAcquire(pgsiq->lock, LW_EXCLUSIVE);
+			moved = palloc_extended(Max(hash_get_num_entries(pgsiq_hash), 1) *
+									sizeof(pgsiqEntry), MCXT_ALLOC_HUGE);
+			reindex_move(idx, n, moved);
+			LWLockRelease(pgsiq->lock);
+			pfree(moved);
+		}
 	}
 
 	for (i = 0; i < n; i++)
@@ -1436,6 +1451,122 @@ reindex_rekey(pgsiqReindexed *idx, int n, Oid table)
 			pfree(idx[i].def);
 	}
 	pfree(idx);
+}
+
+/* Caller holds the exclusive lock. Each insertion reuses a removed slot. */
+static void
+reindex_move(pgsiqReindexed *idx, int n, pgsiqEntry *moved)
+{
+	HASH_SEQ_STATUS hash_seq;
+	pgsiqEntry *entry;
+	int			nmoved = 0;
+	int			i;
+
+	hash_seq_init(&hash_seq, pgsiq_hash);
+	while ((entry = hash_seq_search(&hash_seq)) != NULL)
+	{
+		pgsiqReindexed key;
+		pgsiqReindexed *r;
+
+		if (entry->key.dbid != MyDatabaseId)
+			continue;
+		key.oldoid = entry->key.indexrelid;
+		r = bsearch(&key, idx, n, sizeof(pgsiqReindexed), oid_cmp_reindexed);
+		if (r == NULL || !OidIsValid(r->newoid))
+			continue;
+		moved[nmoved] = *entry;
+		moved[nmoved].key.indexrelid = r->newoid;
+		nmoved++;
+		/* Removing the element just returned is allowed during a scan. */
+		hash_search(pgsiq_hash, &entry->key, HASH_REMOVE, NULL);
+	}
+
+	/* Exclusive lock held: no spinlocks needed. */
+	for (i = 0; i < nmoved; i++)
+	{
+		pgsiqEntry *m = &moved[i];
+		bool		found;
+
+		entry = (pgsiqEntry *) hash_search(pgsiq_hash, &m->key,
+										   HASH_ENTER, &found);
+		if (!found)
+		{
+			SpinLockInit(&entry->mutex);
+			entry->calls_executed = m->calls_executed;
+			entry->calls_planned = m->calls_planned;
+			entry->first_seen = m->first_seen;
+			entry->last_seen = m->last_seen;
+			entry->cond_cols = m->cond_cols;
+			entry->order_cols = m->order_cols;
+			entry->cols_complete = m->cols_complete;
+			continue;
+		}
+		entry->calls_executed = add_sat(entry->calls_executed, m->calls_executed);
+		entry->calls_planned = add_sat(entry->calls_planned, m->calls_planned);
+		if (m->first_seen < entry->first_seen)
+			entry->first_seen = m->first_seen;
+		if (m->last_seen > entry->last_seen)
+			entry->last_seen = m->last_seen;
+		entry->cond_cols |= m->cond_cols;
+		entry->order_cols |= m->order_cols;
+		entry->cols_complete = entry->cols_complete && m->cols_complete;
+	}
+
+	if (nmoved > 0)
+		mark_dirty();
+}
+
+static void
+alter_xact_callback(XactEvent event, void *arg)
+{
+	if (event == XACT_EVENT_COMMIT && alter_rekeys)
+	{
+		pgsiqAlterRekey *rekey;
+
+		LWLockAcquire(pgsiq->lock, LW_EXCLUSIVE);
+		/* Command order also handles an index rebuilt twice. */
+		for (rekey = alter_rekeys; rekey; rekey = rekey->next)
+			reindex_move(rekey->indexes, rekey->nindexes, alter_scratch);
+		LWLockRelease(pgsiq->lock);
+	}
+	else if (event == XACT_EVENT_PREPARE && alter_rekeys)
+	{
+		/* COMMIT PREPARED can run in another backend. Flag incomplete data. */
+		mark_sampled();
+	}
+
+	if (event == XACT_EVENT_COMMIT || event == XACT_EVENT_ABORT ||
+		event == XACT_EVENT_PREPARE)
+	{
+		alter_rekeys = NULL;
+		alter_scratch = NULL;
+	}
+}
+
+static void
+alter_subxact_callback(SubXactEvent event, SubTransactionId subid,
+					   SubTransactionId parent, void *arg)
+{
+	pgsiqAlterRekey **link = &alter_rekeys;
+
+	if (event != SUBXACT_EVENT_COMMIT_SUB && event != SUBXACT_EVENT_ABORT_SUB)
+		return;
+	while (*link)
+	{
+		pgsiqAlterRekey *rekey = *link;
+
+		if (rekey->subid == subid)
+		{
+			if (event == SUBXACT_EVENT_ABORT_SUB)
+			{
+				*link = rekey->next;
+				pfree(rekey);
+				continue;
+			}
+			rekey->subid = parent;
+		}
+		link = &rekey->next;
+	}
 }
 
 /* ---------- plan walk + capture ---------- */

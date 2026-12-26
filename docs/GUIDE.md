@@ -228,6 +228,7 @@ If `dealloc > 0`, raise `pg_stat_index_queries.max` (restart needed) and reset. 
 - **Cursors** (native, 0.10). Queries run through `DECLARE` / `FETCH` / `CLOSE` (psycopg named cursors, Django `.iterator()`) are recorded, at top level, under the same query ID as the plain query.
 - **Plain EXPLAIN** (no ANALYZE) is not a use and isn't recorded; EXPLAIN ANALYZE is recorded as nested.
 - **REINDEX CONCURRENTLY** (native, 0.10): the rebuilt index keeps its history and column sets under its new OID. Plain REINDEX keeps the OID anyway.
+- **Transactional index rebuilds.** `ALTER TABLE` moves the index history at commit. Rolling back the transaction or a savepoint leaves the original index's history in place. `PREPARE TRANSACTION` with a pending history move flags tracking as incomplete because a different session can commit the prepared transaction.
 - **Partitions.** Partition indexes fold into the parent; attached partition indexes are never listed on their own, since they can't be dropped separately.
 - **Upgrades.**
   - Counters saved by an older version are read after the upgrade.

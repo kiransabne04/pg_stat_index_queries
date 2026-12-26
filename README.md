@@ -150,7 +150,7 @@ These five can lead you to drop an index you need:
 4. **Failed and cancelled queries aren't recorded.** The slowest queries are the most likely to time out, so they are the most likely to be missing.
 5. **Drop impact is a planner cost estimate, not a latency.** Test important queries with real values before you drop anything.
 
-Two fixes are not merged into `main` or released yet. Without them, rolling back an `ALTER TABLE` can lose an index's recorded history, and a verdict can say "drop candidate" even though PostgreSQL's own `idx_scan` counted scans. Until you have 0.11, check `idx_scan` yourself.
+Upgrade to 0.11 or later. In 0.10.3 and earlier, rolling back an ALTER TABLE could lose an index's recorded history, and a verdict could say 'drop candidate' even though PostgreSQL had counted scans.
 
 The [full list of limits](docs/GUIDE.md#where-the-answers-stop-being-reliable) is in the user guide.
 

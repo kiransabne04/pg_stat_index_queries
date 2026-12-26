@@ -2,7 +2,7 @@
 
 ## Native extension (`pg_stat_index_queries.c`)
 
-The native module adapts `pg_stat_statements` patterns for the shared-memory hash and locks, hook registration and executor nesting, statistics persistence at startup and shutdown, and eviction by sorting shared entries under an exclusive lock. The project license includes the PostgreSQL Global Development Group notice for those portions. [Upstream source](https://github.com/postgres/postgres/blob/REL_17_STABLE/contrib/pg_stat_statements/pg_stat_statements.c)
+The native module adapts `pg_stat_statements` patterns for the shared-memory hash and locks, hook registration and executor nesting, statistics persistence at startup and shutdown, and eviction by sorting shared entries under an exclusive lock. `LICENSE` includes PostgreSQL's full copyright notice for those portions. [Upstream source](https://github.com/postgres/postgres/blob/REL_17_STABLE/contrib/pg_stat_statements/pg_stat_statements.c)
 
 ```
 ExecutorRun / ExecutorFinish / ProcessUtility   -> track nesting level; ProcessUtility also re-keys entries after REINDEX CONCURRENTLY (0.10)

@@ -204,7 +204,7 @@ SELECT entries, dealloc, stats_reset FROM pg_stat_index_queries_info;
 SELECT pg_stat_index_queries_sampled();
 ```
 
-If `dealloc > 0`, raise `pg_stat_index_queries.max` (restart needed) and reset. Until then, "no recorded use" means "unknown". The same goes for `pg_stat_index_queries_sampled()` = true: some statements were not recorded, because of `sample_rate` < 1 or (native 0.10.2+) because the backend ran out of memory while recording one; `pg_index_usage` then says "unknown" instead of "no recorded use".
+If `dealloc > 0`, raise `pg_stat_index_queries.max` (restart needed) and reset. Until then, "no recorded use" means "unknown". The same goes for `pg_stat_index_queries_sampled()` = true: some statements were not recorded, because of `sample_rate` < 1 or (native 0.10.2+) because the backend ran out of memory while recording one, or a rebuilt index may have lost its history in a two-phase commit; `pg_index_usage` then says "unknown" instead of "no recorded use".
 
 ## Settings (native)
 
@@ -228,6 +228,7 @@ If `dealloc > 0`, raise `pg_stat_index_queries.max` (restart needed) and reset. 
 - **Cursors** (native, 0.10). Queries run through `DECLARE` / `FETCH` / `CLOSE` (psycopg named cursors, Django `.iterator()`) are recorded, at top level, under the same query ID as the plain query.
 - **Plain EXPLAIN** (no ANALYZE) is not a use and isn't recorded; EXPLAIN ANALYZE is recorded as nested.
 - **REINDEX CONCURRENTLY** (native, 0.10): the rebuilt index keeps its history and column sets under its new OID. Plain REINDEX keeps the OID anyway.
+- **Transactional index rebuilds.** `ALTER TABLE` moves the index history at commit. Rolling back the transaction or a savepoint leaves the original index's history in place. `PREPARE TRANSACTION` with a pending history move flags tracking as incomplete because a different session can commit the prepared transaction.
 - **Partitions.** Partition indexes fold into the parent; attached partition indexes are never listed on their own, since they can't be dropped separately.
 - **Upgrades.**
   - Counters saved by an older version are read after the upgrade.
@@ -259,6 +260,8 @@ If `dealloc > 0`, raise `pg_stat_index_queries.max` (restart needed) and reset. 
    - A renamed index loses its history, and its verdict is "unknown".
    - Plain RDS has no plan source. There is no dependents list there; `index_drop_impact` finds candidate queries by matching pg_stat_statements text.
 9. **A recreated index is a new index.** DROP INDEX + CREATE INDEX gives it a new OID, and its history starts at zero. `REINDEX CONCURRENTLY` also gives a new OID, but since 0.10 the native extension moves the history to it; counts other sessions hadn't flushed yet (up to `flush_interval`) are lost, and a `REINDEX SCHEMA/DATABASE CONCURRENTLY` that fails part-way doesn't move the history of the tables it already finished. `ALTER TABLE … ALTER COLUMN TYPE` (and `SET EXPRESSION`, PG 17+) also rebuilds indexes under new OIDs; since 0.10.1 their history moves too, except when the statement also adds or drops an index or constraint, another session has the table locked at that moment, or the rebuilt definition prints differently (expression indexes after some type changes). Such an index shows no recorded use from before the ALTER even if it was used then: treat its history as starting at the ALTER.
+    - **Two-phase commit doesn't move the history.** If you run such an `ALTER TABLE` and then `PREPARE TRANSACTION`, `COMMIT PREPARED` leaves the rebuilt index with no earlier history, because another session may run it. `ROLLBACK PREPARED` keeps the original index and its history.
+    - From `PREPARE TRANSACTION` on, whichever way the transaction ends, `pg_stat_index_queries_sampled()` is true and every index in the cluster without recorded use gets the verdict "unknown". To clear it, finish the transaction, call `pg_stat_index_queries_reset()` and start a new tracking window.
 10. **Column usage doesn't cover two cases.**
     - A plain ordered scan (ORDER BY on the index columns) and index-only coverage don't name columns. A column "not searched on" can still be needed for them.
     - Only key columns 1–32 are recorded.

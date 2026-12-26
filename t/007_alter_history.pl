@@ -10,6 +10,7 @@ $node->append_conf('postgresql.conf', q{
 shared_preload_libraries = 'pg_stat_index_queries'
 compute_query_id = on
 pg_stat_index_queries.max = 100
+max_prepared_transactions = 2
 });
 $node->start;
 
@@ -97,6 +98,34 @@ is(history(), '99', 'ALTER carries all history when the hash is nearly full');
 sql(q{SET enable_seqscan = off; SELECT id FROM alter_history WHERE a = 5;});
 is(sql(q{SELECT entries || ',' || dealloc FROM pg_stat_index_queries_info}),
 	'100,0', 'ALTER leaves room for a new query without evicting entries');
+
+# Two-phase commit: COMMIT PREPARED can run in another backend, which doesn't
+# know the old and new OIDs. The history stays under the old OID, and the
+# tracker says that its data is incomplete until the next reset.
+sql(q{
+	SELECT pg_stat_index_queries_reset();
+	SET enable_seqscan = off;
+	SELECT id FROM alter_history WHERE a = 5;
+});
+is(sql('SELECT pg_stat_index_queries_sampled()'), 'f', 'tracking is complete before PREPARE TRANSACTION');
+sql(q{
+	BEGIN;
+	ALTER TABLE alter_history ALTER COLUMN a TYPE bigint;
+	PREPARE TRANSACTION 'rolled_back';
+});
+is(sql('SELECT pg_stat_index_queries_sampled()'), 't', 'PREPARE TRANSACTION flags incomplete tracking');
+sql(q{ROLLBACK PREPARED 'rolled_back'});
+is(history(), '1', 'ROLLBACK PREPARED keeps the history');
+sql(q{
+	BEGIN;
+	ALTER TABLE alter_history ALTER COLUMN a TYPE bigint;
+	PREPARE TRANSACTION 'committed';
+});
+sql(q{COMMIT PREPARED 'committed'});
+is(history(), '0', 'COMMIT PREPARED does not move the history');
+is(sql('SELECT pg_stat_index_queries_sampled()'), 't', 'tracking stays flagged after COMMIT PREPARED');
+sql('SELECT pg_stat_index_queries_reset()');
+is(sql('SELECT pg_stat_index_queries_sampled()'), 'f', 'a reset clears the flag');
 
 $node->stop;
 done_testing();

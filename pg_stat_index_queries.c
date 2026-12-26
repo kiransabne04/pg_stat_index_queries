@@ -142,7 +142,7 @@ typedef struct pgsiqSharedState
 	slock_t		mutex;			/* protects fields below */
 	int64		dealloc;
 	TimestampTz stats_reset;
-	bool		sampled;		/* a statement was skipped by sample_rate */
+	bool		sampled;		/* a statement or index history was missed */
 	bool		dirty;			/* counters changed since the last save */
 	pg_atomic_uint64 reset_count;	/* bumped by reset, under the exclusive
 									 * lock */
@@ -1858,7 +1858,8 @@ mark_dirty(void)
 }
 
 /*
- * A statement was not recorded (sample_rate, or out of memory), so the
+ * A statement was not recorded (sample_rate, or out of memory), or index
+ * history may not follow a rebuilt index (PREPARE TRANSACTION), so the
  * counts are no longer exact. Unlocked read first: no shared write on every
  * statement. Marked dirty too, so the next snapshot records the flag even
  * when no counter changed (else a crash would lose it).
@@ -2380,7 +2381,7 @@ pg_stat_index_queries_info(PG_FUNCTION_ARGS)
 	PG_RETURN_DATUM(HeapTupleGetDatum(heap_form_tuple(tupdesc, values, nulls)));
 }
 
-/* True if sample_rate < 1 skipped any statement since the last reset. */
+/* True if a statement or index history was missed since the last reset. */
 Datum
 pg_stat_index_queries_sampled(PG_FUNCTION_ARGS)
 {

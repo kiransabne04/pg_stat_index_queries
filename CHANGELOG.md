@@ -6,7 +6,7 @@
 
 ## Unreleased
 
-- Native index history survives a rolled-back `ALTER TABLE` or savepoint. History moves at commit, including when a transaction rebuilds an index twice, without taking extra slots in the shared hash.
+- Native index history survives a rolled-back `ALTER TABLE` or savepoint. History moves at commit, including when a transaction rebuilds an index twice, without taking extra slots in the shared hash. Two-phase commit is the exception: `PREPARE TRANSACTION` after such a rebuild flags tracking as incomplete, and `COMMIT PREPARED` doesn't move the history. The guide describes it.
 
 ## 0.10.3 (2026-11-29): native 0.10.2, SQL edition pg_index_deps 0.10
 - **Out of memory while recording no longer fails the user's query** (the allocations that grow with the workload). The per-statement index list and the eviction sort array now use `palloc_extended(MCXT_ALLOC_NO_OOM)`. If the index list can't grow, the statement is not recorded and the `sampled` flag is set, so `pg_index_usage` says "unknown" instead of "no recorded use"; if eviction can't sort, nothing is evicted and the counts stay pending for the next flush. Small fixed-size allocations in the backend-local hash tables can still raise "out of memory", as in pg_stat_statements: see ARCHITECTURE. Not covered by a test (no fault injection).

@@ -12,7 +12,7 @@ Native 0.9 on one AWS c7gd.xlarge (4 Graviton3 vCPU, local NVMe), PostgreSQL 17.
 | `wide` (20-index table, 3 statements) | −2.9% | −4.1% to −1.7% |
 | `tpcb` (read/write) | +0.4% | −2.2% to +3.0% (noise) |
 
-A CPU profile puts the extension's own functions at about 0.7% of samples; where the rest of the `select_only` gap goes is still open (README, Overhead).
+A CPU profile puts the extension's own functions at about 0.7% of samples; where the rest of the `select_only` gap goes is still open ([BENCHMARK.md](../BENCHMARK.md)).
 
 ## Changes with a cost effect
 

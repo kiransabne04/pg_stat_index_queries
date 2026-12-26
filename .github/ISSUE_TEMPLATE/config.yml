@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/kiransabne04/pg_stat_index_queries/security/advisories/new
+    about: Report vulnerabilities privately, not in a public issue.
+  - name: Paid help with your own database
+    url: https://walstack.io/postgresql-performance-investigation
+    about: WalStack, the maintainer's consulting practice. Questions about this project are free in issues.

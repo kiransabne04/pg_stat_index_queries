@@ -43,8 +43,12 @@
    },
    "tags": [
       "index",
+      "unused-index",
+      "index-usage",
       "pg_stat_statements",
+      "hypopg",
       "query-performance",
+      "monitoring",
       "aurora",
       "rds"
    ],

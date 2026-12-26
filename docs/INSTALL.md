@@ -27,6 +27,8 @@ CREATE EXTENSION pg_stat_index_queries;
 
 Do the same on each replica: each server only sees the queries it runs.
 
+**Upgrading to native 0.11.** Install the new library and SQL scripts, restart PostgreSQL, then run `ALTER EXTENSION pg_stat_index_queries UPDATE TO '0.11';` in each database where it is installed. Existing counters are kept. For a packaged SQL edition install, run `ALTER EXTENSION pg_index_deps UPDATE TO '0.11';`. For a pg_tle install, run the new `sql_edition/install_pg_tle.sql` before the same update.
+
 **Upgrading 0.1 → 0.2:** install the new build, restart, then `ALTER EXTENSION pg_stat_index_queries UPDATE TO '0.2';`.
 
 **Upgrading 0.2 → 0.3:** install the new build, then `ALTER EXTENSION pg_stat_index_queries UPDATE TO '0.3';`. Only the `pg_index_no_dependents` view changes, so no restart is needed.

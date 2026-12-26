@@ -950,6 +950,27 @@ BEGIN
                      WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
                        AND s.query ~* ('\m' || $1 || '\M')
                      GROUP BY 1) c $q$, v_pgss) INTO v_cands USING v_table_name;
+    ELSE
+        -- Recorded dependents leave out the query inside COPY (query),
+        -- CREATE TABLE AS and the like: it is nested, or its plan is not
+        -- captured. Add those statements when their text mentions the table.
+        -- Not DECLARE with the native extension, which records a cursor's
+        -- query under the plain query's ID, and not this function's own
+        -- EXPLAINs.
+        EXECUTE format($q$
+            SELECT $2 || coalesce(jsonb_agg(jsonb_build_array(c.queryid, c.calls)), '[]')
+              FROM (SELECT s.queryid, sum(s.calls) AS calls
+                      FROM %s s
+                     WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+                       AND s.query ~* ('\m' || $1 || '\M')
+                       AND NOT starts_with(s.query, 'EXPLAIN (GENERIC_PLAN, FORMAT JSON) ')
+                       AND index_deps.contains_query(s.query)
+                       AND NOT ($3 AND regexp_replace(s.query,
+                                '^(\s*(/\*([^*]|\*+[^*/])*\*+/|--[^\n]*(\n|$)))+\s*', '') ~* '^\s*declare\M')
+                       AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements($2) AS e(v)
+                                        WHERE (e.v ->> 0)::bigint = s.queryid)
+                     GROUP BY 1) c $q$, v_pgss)
+           INTO v_cands USING v_table_name, v_cands, v_source = 'pg_stat_index_queries';
     END IF;
 
     -- trusted: some role that recorded the query has the caller's

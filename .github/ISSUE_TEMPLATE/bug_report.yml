@@ -1,0 +1,62 @@
+name: Bug report
+description: Something errors, crashes or gives a wrong answer
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Issues are public.** Remove private data before you post: customer data, hostnames, passwords, and any names or values in query text, plans or logs that you can't share.
+  - type: input
+    id: pg_version
+    attributes:
+      label: PostgreSQL version
+      description: Output of `SELECT version();` (on Aurora, also `SELECT aurora_version();`)
+    validations:
+      required: true
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Edition
+      options:
+        - pg_stat_index_queries (C extension)
+        - pg_index_deps (SQL edition)
+        - Both
+        - Not installed yet
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Self-hosted
+        - Amazon RDS for PostgreSQL
+        - Amazon Aurora PostgreSQL
+        - Other (say which below)
+    validations:
+      required: true
+  - type: input
+    id: ext_version
+    attributes:
+      label: Extension version
+      description: "Output of `SELECT extname, extversion FROM pg_extension;`, or the release or commit you installed"
+    validations:
+      required: true
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The smallest set of statements that shows the problem, using made-up tables and data.
+      render: sql
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error message or server log
+      description: Check it for private query text first.
+      render: text

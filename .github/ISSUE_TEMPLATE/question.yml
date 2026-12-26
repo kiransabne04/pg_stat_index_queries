@@ -1,0 +1,44 @@
+name: Question
+description: Ask how something works or what a result means
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Issues are public.** Remove private data before you post: customer data, hostnames, passwords, and any names or values in query text, plans or logs that you can't share.
+  - type: input
+    id: pg_version
+    attributes:
+      label: PostgreSQL version
+      description: Output of `SELECT version();` (on Aurora, also `SELECT aurora_version();`)
+    validations:
+      required: true
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Edition
+      options:
+        - pg_stat_index_queries (C extension)
+        - pg_index_deps (SQL edition)
+        - Both
+        - Not installed yet
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Self-hosted
+        - Amazon RDS for PostgreSQL
+        - Amazon Aurora PostgreSQL
+        - Other (say which below)
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: If it is about a result, include the query you ran and its output, with private data removed.
+    validations:
+      required: true

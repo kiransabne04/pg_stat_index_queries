@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: pg_stat_index_queries
+type: software
+abstract: "PostgreSQL extensions that show which queries use an index and estimate what happens to them if the index is dropped."
+authors:
+  - given-names: Kiran
+    family-names: Sabne
+    affiliation: WalStack
+version: 0.11.0
+license: PostgreSQL
+url: "https://github.com/kiransabne04/pg_stat_index_queries"
+repository-code: "https://github.com/kiransabne04/pg_stat_index_queries"
+keywords:
+  - postgresql
+  - index-usage
+  - unused-index
+  - query-performance

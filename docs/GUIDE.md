@@ -239,7 +239,10 @@ If `dealloc > 0`, raise `pg_stat_index_queries.max` (restart needed) and reset. 
 - **Statistics.** Columns the caller can't SELECT show `has_stats = false`. Expression indexes use the statistics ANALYZE keeps for the index.
 - **Drop impact (SQL edition).**
   - The index is unhidden on every path, including errors and cancellation. If you had already hidden it yourself (`hypopg_hide_index`), it is not compared ("skipped: the index is already hidden …") and stays hidden (SQL edition 0.10+; before, it was compared hidden in both plans and then unhidden).
-  - Data-changing statements are listed as skipped by default. Utility statements such as DDL are counted in one summary row with a null `queryid`. They do not use the `p_max_queries` budget.
+  - Data-changing statements are listed as skipped by default. Utility statements such as DDL are counted in one summary row with a null `queryid`.
+  - Statements that contain a query get their own row, "not compared: contains a query that may use this index": `DECLARE CURSOR`, `COPY (query) TO`, `CREATE TABLE AS`, `SELECT INTO`, `CREATE` and `REFRESH MATERIALIZED VIEW`, `EXPLAIN`, `CALL` and `DO`. Check the query inside with `EXPLAIN`.
+  - A dependent whose text isn't in pg_stat_statements gets a row with its `queryid` and "not compared: query text not found". This happens for a query that only runs through a cursor, and after pg_stat_statements is reset or evicts the entry.
+  - Rows that are not compared, and the summary row, don't count towards `p_max_queries`.
   - Queries that fail to plan are skipped cleanly.
   - Typed literals and `PREPARE` texts are rewritten so they can be EXPLAINed.
   - A hypothetical HypoPG index with the same definition gives a warning, because it would make the drop look free.
@@ -258,7 +261,8 @@ If `dealloc > 0`, raise `pg_stat_index_queries.max` (restart needed) and reset. 
    - A partial index whose predicate compares with a constant can return `unknown:` with `plan_changed` NULL. In that case, check the query with EXPLAIN and real values.
    - Stale statistics make the estimate unreliable; the `note` warns about it.
 8. **The SQL edition sees only captured plans.**
-   - Queries evicted from pg_stat_statements or the plan source are invisible.
+   - Queries evicted from the plan source are invisible. `index_query_stats` shows no statistics for queries evicted from pg_stat_statements, and `index_drop_impact` lists them without comparing them.
+   - With its default settings, pg_stat_plans captures no plan for a cursor's query or the query in `CREATE TABLE AS` (seen on PG 16–19). The native extension records cursors.
    - A renamed index loses its history, and its verdict is "unknown".
    - Plain RDS has no plan source. There is no dependents list there; `index_drop_impact` finds candidate queries by matching pg_stat_statements text.
 9. **A recreated index is a new index.** DROP INDEX + CREATE INDEX gives it a new OID, and its history starts at zero. `REINDEX CONCURRENTLY` also gives a new OID, but since 0.10 the native extension moves the history to it; counts other sessions hadn't flushed yet (up to `flush_interval`) are lost, and a `REINDEX SCHEMA/DATABASE CONCURRENTLY` that fails part-way doesn't move the history of the tables it already finished. `ALTER TABLE … ALTER COLUMN TYPE` (and `SET EXPRESSION`, PG 17+) also rebuilds indexes under new OIDs; since 0.10.1 their history moves too, except when the statement also adds or drops an index or constraint, another session has the table locked at that moment, or the rebuilt definition prints differently (expression indexes after some type changes). Such an index shows no recorded use from before the ALTER even if it was used then: treat its history as starting at the ALTER.

@@ -48,7 +48,7 @@ jobs:
       - name: Install PostgreSQL ${{ matrix.pg }}, HypoPG (PGDG)
         run: |
           sudo apt-get update
-          sudo apt-get install -y postgresql-common libkrb5-dev libzstd-dev
+          sudo apt-get install -y postgresql-common libipc-run-perl libkrb5-dev libzstd-dev
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y postgresql-${{ matrix.pg }} postgresql-server-dev-${{ matrix.pg }} postgresql-${{ matrix.pg }}-hypopg
       - name: Build pg_stat_plans
@@ -56,6 +56,10 @@ jobs:
           git clone --depth 1 https://github.com/pganalyze/pg_stat_plans /tmp/pg_stat_plans
           make -C /tmp/pg_stat_plans PG_CONFIG=$PG_CONFIG
           sudo make -C /tmp/pg_stat_plans install PG_CONFIG=$PG_CONFIG
+      - name: Install the native extension (a source for index_drop_impact)
+        run: |
+          make PG_CONFIG=$PG_CONFIG
+          sudo make install PG_CONFIG=$PG_CONFIG
       - name: Install and test the SQL edition
         run: |
           sudo make -C sql_edition install PG_CONFIG=$PG_CONFIG

@@ -278,6 +278,7 @@ If `dealloc > 0`, raise `pg_stat_index_queries.max` (restart needed) and reset. 
     - So a load followed at once by ANALYZE in the same session can still show the loaded rows in `n_mod_since_analyze`, and `stats_stale = true`. `pg_stat_user_tables` shows the same.
     - Fix: run ANALYZE again, or wait a moment before you read the hints.
 18. **Statements inside functions need `track = all`.** With the default `top`, statements run inside PL/pgSQL functions, procedures, DO blocks and triggers aren't recorded, so an index used only from there shows "no recorded use". Foreign-key checks are covered by the `drop_blocker` above; anything else isn't. If application logic lives in the database, set `pg_stat_index_queries.track = all` for the whole tracking window before you decide to drop anything.
+19. **Failed and cancelled queries aren't recorded.** The slowest queries are the likeliest to be missed because they're most likely to hit a statement timeout or be cancelled. When PostgreSQL's own statistics show a scan that the tracker missed, `pg_index_usage` reports `unknown`.
 
 ## Overhead
 

@@ -239,7 +239,7 @@ If `dealloc > 0`, raise `pg_stat_index_queries.max` (restart needed) and reset. 
 - **Statistics.** Columns the caller can't SELECT show `has_stats = false`. Expression indexes use the statistics ANALYZE keeps for the index.
 - **Drop impact (SQL edition).**
   - The index is unhidden on every path, including errors and cancellation. If you had already hidden it yourself (`hypopg_hide_index`), it is not compared ("skipped: the index is already hidden …") and stays hidden (SQL edition 0.10+; before, it was compared hidden in both plans and then unhidden).
-  - Data-changing statements are skipped.
+  - Data-changing statements are listed as skipped by default. Utility statements such as DDL are counted in one summary row with a null `queryid`. They do not use the `p_max_queries` budget.
   - Queries that fail to plan are skipped cleanly.
   - Typed literals and `PREPARE` texts are rewritten so they can be EXPLAINed.
   - A hypothetical HypoPG index with the same definition gives a warning, because it would make the drop look free.

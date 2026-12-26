@@ -912,9 +912,12 @@ BEGIN
     -- privileges (pg_has_role USAGE; true for superusers). Dropped roles
     -- don't count. The text is one that such a role recorded when there is
     -- one (texts of one query ID can differ in comments).
+    -- Keep statements the report can compare or needs to show as skipped.
+    -- Count the others before LIMIT so utility statements take no query slots.
     FOR r IN EXECUTE format($q$
-        SELECT t.queryid, t.calls, coalesce(t.trusted_query, t.any_query) AS query,
-               t.trusted_query IS NOT NULL AS trusted, t.roles
+        WITH candidates AS (
+            SELECT t.queryid, t.calls, coalesce(t.trusted_query, t.any_query) AS query,
+                   t.trusted_query IS NOT NULL AS trusted, t.roles
           FROM (SELECT (c.e ->> 0)::bigint AS queryid, (c.e ->> 1)::bigint AS calls,
                        max(s.query) FILTER (WHERE CASE WHEN ro.oid IS NOT NULL
                                                        THEN pg_has_role(s.userid, current_user, 'USAGE')
@@ -927,8 +930,26 @@ BEGIN
                    AND s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
                   LEFT JOIN pg_roles ro ON ro.oid = s.userid
                  GROUP BY 1, 2) t
-         ORDER BY 2 DESC NULLS LAST
-         LIMIT $1 $q$, v_pgss) USING p_max_queries, v_cands
+        ), classified AS (
+            SELECT c.*, coalesce(c.query = '<insufficient privilege>' OR
+                       regexp_replace(c.query, '^(\s*(/\*([^*]|\*+[^*/])*\*+/|--[^\n]*(\n|$)))+\s*', '')
+                         ~* '^\s*(\(*\s*(select|with|values|table|insert|update|delete|merge)\M|prepare\s+(?:"(?:[^"]|"")+"|[[:alnum:]_]+)\s*(?:\(((?:[^()]|\([^()]*\))*)\))?\s+as\s+)',
+                       true) AS relevant
+              FROM candidates c
+        ), limited AS (
+            SELECT queryid, calls, query, trusted, roles, 0::bigint AS omitted
+              FROM classified
+             WHERE relevant
+             ORDER BY calls DESC NULLS LAST
+             LIMIT $1
+        )
+        SELECT * FROM limited
+        UNION ALL
+        SELECT NULL, NULL, NULL, NULL, NULL, count(*)
+          FROM classified
+         WHERE NOT relevant
+        HAVING count(*) > 0
+        ORDER BY omitted, calls DESC NULLS LAST $q$, v_pgss) USING p_max_queries, v_cands
     LOOP
         queryid := r.queryid;
         calls := r.calls;
@@ -938,6 +959,13 @@ BEGIN
         uses_index_now := NULL; uses_index_after := NULL; plan_changed := NULL;
         shape_with := NULL; shape_without := NULL;
         note := 'candidates from ' || v_source || coalesce('; ' || v_stats_note, '');
+
+        IF r.omitted > 0 THEN
+            note := format('omitted %s utility %s', r.omitted,
+                           CASE WHEN r.omitted = 1 THEN 'statement' ELSE 'statements' END);
+            RETURN NEXT;
+            CONTINUE;
+        END IF;
 
         IF clock_timestamp() - v_start > make_interval(secs => p_timeout_ms / 1000.0) THEN
             note := format('skipped: time budget used up (p_timeout_ms = %s)', p_timeout_ms);
@@ -1074,7 +1102,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION index_deps.index_drop_impact(regclass, boolean, integer, integer, boolean) IS
-'Estimate what happens to dependent queries if an index is dropped. Hides the index with HypoPG (this session only), re-plans with EXPLAIN (GENERIC_PLAN), compares cost and plan shape. Never executes queries or drops anything. Works in read-only transactions. An index already hidden in this session (hypopg_hide_index) is left hidden and not compared. p_timeout_ms is a time budget for the whole call. Queries recorded only by roles without your privileges are skipped unless p_trust_other_roles (planning runs functions in the query text as you).';
+'Estimate what happens to dependent queries if an index is dropped. Hides the index with HypoPG (this session only), re-plans with EXPLAIN (GENERIC_PLAN), compares cost and plan shape. Never executes queries or drops anything. Works in read-only transactions. An index already hidden in this session (hypopg_hide_index) is left hidden and not compared. Utility statements are omitted and counted in a summary row. p_timeout_ms is a time budget for the whole call. Queries recorded only by roles without your privileges are skipped unless p_trust_other_roles (planning runs functions in the query text as you).';
 
 GRANT USAGE ON SCHEMA index_deps TO PUBLIC;
 GRANT SELECT ON index_deps.plan_index_usage, index_deps.index_dependents,

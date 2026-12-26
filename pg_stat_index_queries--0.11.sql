@@ -46,8 +46,10 @@ LANGUAGE C STRICT VOLATILE PARALLEL SAFE;
 CREATE VIEW pg_stat_index_queries_info AS
     SELECT entries, dealloc, stats_reset FROM pg_stat_index_queries_info();
 
--- True if pg_stat_index_queries.sample_rate < 1 skipped any statement since
--- the last reset (then counts are estimates and "no recorded use" is unsure).
+-- True if a statement or index history was not recorded since the last reset
+-- (sample_rate < 1, out of memory, or an index rebuilt in a transaction that
+-- used PREPARE TRANSACTION). Counts are then estimates or incomplete and
+-- "no recorded use" is unsure.
 CREATE FUNCTION pg_stat_index_queries_sampled()
 RETURNS boolean
 AS 'MODULE_PATHNAME', 'pg_stat_index_queries_sampled'
@@ -611,8 +613,8 @@ GRANT SELECT ON pg_index_table_stats, pg_index_column_stats TO PUBLIC;
 
 -- One row per index (partition indexes folded into their parent): its role,
 -- recorded use since tracked_since, and a verdict. Evictions
--- (pg_stat_index_queries_info.dealloc > 0) and sampling (sample_rate < 1
--- skipped statements) make "no recorded use" unknown.
+-- (pg_stat_index_queries_info.dealloc > 0) and incomplete tracking
+-- (pg_stat_index_queries_sampled()) make "no recorded use" unknown.
 CREATE VIEW pg_index_usage AS
 WITH info AS (
     SELECT stats_reset, dealloc, pg_stat_index_queries_sampled() AS sampled
@@ -652,14 +654,14 @@ SELECT idx.schemaname, idx.tablename, idx.indexname, idx.indexrelid,
        CASE
          WHEN used.queries > 0
            THEN format('used by %s %s', used.queries, CASE WHEN used.queries = 1 THEN 'query' ELSE 'queries' END)
-                || CASE WHEN info.sampled THEN ' (counts estimated: sampling)' ELSE '' END
+                || CASE WHEN info.sampled THEN ' (counts may be incomplete or estimated)' ELSE '' END
          WHEN NOT idx.indisvalid
            THEN 'invalid: never used by the planner; drop it or REINDEX'
          WHEN info.dealloc > 0
            THEN format('unknown: %s entries were evicted since %s (raise pg_stat_index_queries.max)',
                        info.dealloc, info.stats_reset)
          WHEN info.sampled
-           THEN format('unknown: sample_rate < 1 skipped statements since %s; a rarely used index can be missed',
+           THEN format('unknown: some statements or index history were not recorded since %s; a rarely used index can be missed',
                        info.stats_reset)
          WHEN CASE WHEN current_setting('server_version_num')::int >= 160000
                    THEN ts.last_idx_scan >= info.stats_reset

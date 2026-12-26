@@ -69,14 +69,14 @@ SELECT idx.schemaname, idx.tablename, idx.indexname, idx.indexrelid,
        CASE
          WHEN used.queries > 0
            THEN format('used by %s %s', used.queries, CASE WHEN used.queries = 1 THEN 'query' ELSE 'queries' END)
-                || CASE WHEN info.sampled THEN ' (counts estimated: sampling)' ELSE '' END
+                || CASE WHEN info.sampled THEN ' (counts may be incomplete or estimated)' ELSE '' END
          WHEN NOT idx.indisvalid
            THEN 'invalid: never used by the planner; drop it or REINDEX'
          WHEN info.dealloc > 0
            THEN format('unknown: %s entries were evicted since %s (raise pg_stat_index_queries.max)',
                        info.dealloc, info.stats_reset)
          WHEN info.sampled
-           THEN format('unknown: sample_rate < 1 skipped statements since %s; a rarely used index can be missed',
+           THEN format('unknown: some statements or index history were not recorded since %s; a rarely used index can be missed',
                        info.stats_reset)
          WHEN CASE WHEN current_setting('server_version_num')::int >= 160000
                    THEN ts.last_idx_scan >= info.stats_reset
